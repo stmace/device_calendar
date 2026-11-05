@@ -20,4 +20,7 @@ class Event {
     var eventStatus: EventStatus? = null
     var eventColor: Int? = null
     var eventColorKey: Int? = null
+    // Read-only: the iCalendar (RFC 5545) UID from Events.UID_2445. Serialised
+    // as "iCalUID"; never read from create/update arguments.
+    var iCalUID: String? = null
 }

@@ -51,6 +51,9 @@ public class SwiftDeviceCalendarPlugin: NSObject, FlutterPlugin, EKEventViewDele
         let reminders: [Reminder]
         let availability: Availability?
         let eventStatus: EventStatus?
+        /// Read-only. The iCalendar (RFC 5545) UID, which on EventKit is
+        /// `calendarItemExternalIdentifier` (the same value as `eventId`).
+        let iCalUID: String?
     }
 
     struct RecurrenceRule: Codable {
@@ -520,7 +523,8 @@ public class SwiftDeviceCalendarPlugin: NSObject, FlutterPlugin, EKEventViewDele
             organizer: convertEkParticipantToAttendee(ekParticipant: ekEvent.organizer),
             reminders: reminders,
             availability: convertEkEventAvailability(ekEventAvailability: ekEvent.availability),
-            eventStatus: convertEkEventStatus(ekEventStatus: ekEvent.status)
+            eventStatus: convertEkEventStatus(ekEventStatus: ekEvent.status),
+            iCalUID: ekEvent.calendarItemExternalIdentifier
         )
 
         return event

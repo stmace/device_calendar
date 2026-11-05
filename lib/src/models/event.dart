@@ -56,6 +56,12 @@ class Event {
   /// Read-only. Android exclusive. Updatable only using [Event.updateEventColor] with color from [DeviceCalendarPlugin.retrieveEventColors]
   int? colorKey;
 
+  /// Read-only. The event's iCalendar (RFC 5545) UID, e.g.
+  /// `abc123@example.com`. On Android this is `Events.UID_2445`; on iOS it is
+  /// `calendarItemExternalIdentifier` (the same value as [eventId]). Null when
+  /// the provider has none. Never sent on create/update.
+  String? iCalUID;
+
   ///Note for development:
   ///
   ///JSON field names are coded in dart, swift and kotlin to facilitate data exchange.
@@ -119,6 +125,8 @@ class Event {
     description = json['eventDescription'];
     color = json['eventColor'];
     colorKey = json['eventColorKey'];
+    final rawICalUID = json['iCalUID'];
+    iCalUID = rawICalUID is String && rawICalUID.isNotEmpty ? rawICalUID : null;
 
     startTimestamp = json['eventStartDate'];
     startLocationName = json['eventStartTimeZone'];
@@ -264,6 +272,7 @@ class Event {
     data['eventStatus'] = status?.enumToString;
     data['eventColor'] = color;
     data['eventColorKey'] = colorKey;
+    data['iCalUID'] = iCalUID;
 
     if (attendees != null) {
       data['attendees'] = attendees?.map((a) => a?.toJson()).toList();

@@ -313,4 +313,57 @@ void main() {
     expect(result.errors.first.errorMessage, contains('access denied'));
   });
 
+  test('Event_ICalUID_RoundTrips_When_Present', () {
+    final event = Event.fromJson(<String, dynamic>{
+      'calendarId': 'calendarId',
+      'eventId': '42',
+      'eventTitle': 'Invite',
+      'iCalUID': 'taskit-123@taskit.com',
+    });
+    expect(event.iCalUID, equals('taskit-123@taskit.com'));
+    expect(event.eventId, equals('42'));
+
+    final json = event.toJson();
+    expect(json['iCalUID'], equals('taskit-123@taskit.com'));
+    expect(Event.fromJson(json).iCalUID, equals('taskit-123@taskit.com'));
+  });
+
+  test('Event_ICalUID_Is_Null_When_Absent_Or_Empty', () {
+    final absent = Event.fromJson(<String, dynamic>{
+      'calendarId': 'calendarId',
+      'eventId': '42',
+    });
+    expect(absent.iCalUID, isNull);
+    expect(absent.toJson()['iCalUID'], isNull);
+    expect(Event.fromJson(absent.toJson()).iCalUID, isNull);
+
+    final empty = Event.fromJson(<String, dynamic>{
+      'calendarId': 'calendarId',
+      'eventId': '42',
+      'iCalUID': '',
+    });
+    expect(empty.iCalUID, isNull);
+  });
+
+  test('CreateOrUpdateEvent_Does_Not_Send_ICalUID', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+      log.add(methodCall);
+      return 'fakeEventId';
+    });
+
+    final event = Event('fakeCalendarId', eventId: 'fakeEventId');
+    event.title = 'fakeEventTitle';
+    event.start = TZDateTime.now(local);
+    event.end = event.start!.add(const Duration(hours: 1));
+    event.iCalUID = 'taskit-step-45@taskit.com';
+
+    final result = await deviceCalendarPlugin.createOrUpdateEvent(event);
+    expect(result?.isSuccess, true);
+    final args = log.last.arguments as Map;
+    expect(args.containsKey('iCalUID'), isFalse);
+    expect(args['eventId'], equals('fakeEventId'));
+    // The caller's model is left untouched.
+    expect(event.iCalUID, equals('taskit-step-45@taskit.com'));
+  });
 }

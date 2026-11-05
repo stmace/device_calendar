@@ -256,7 +256,9 @@ class DeviceCalendarPlugin {
           ErrorMessages.createOrUpdateEventInvalidArgumentsMessage,
         );
       },
-      arguments: () => event.toJson(),
+      // iCalUID is read-only (assigned by the calendar provider), so it is
+      // never sent on create/update.
+      arguments: () => event.toJson()..remove('iCalUID'),
     );
   }
 

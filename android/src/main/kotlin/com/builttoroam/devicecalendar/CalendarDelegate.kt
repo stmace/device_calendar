@@ -944,6 +944,7 @@ class CalendarDelegate(binding: ActivityPluginBinding?, context: Context) :
         val eventStatus = parseEventStatus(cursor.getInt(Cst.EVENT_PROJECTION_STATUS_INDEX))
         val eventColor = cursor.getInt(Cst.EVENT_PROJECTION_EVENT_COLOR_INDEX)
         val eventColorKey = cursor.getInt(Cst.EVENT_PROJECTION_EVENT_COLOR_KEY_INDEX)
+        val iCalUID = cursor.getString(Cst.EVENT_PROJECTION_UID_2445_INDEX)
         val event = Event()
         event.eventTitle = title ?: "New Event"
         event.eventId = eventId.toString()
@@ -961,6 +962,7 @@ class CalendarDelegate(binding: ActivityPluginBinding?, context: Context) :
         event.eventStatus = eventStatus
         event.eventColor = if (eventColor == 0) null else eventColor
         event.eventColorKey = if (eventColorKey == 0) null else eventColorKey
+        event.iCalUID = if (iCalUID.isNullOrEmpty()) null else iCalUID
 
         return event
     }
