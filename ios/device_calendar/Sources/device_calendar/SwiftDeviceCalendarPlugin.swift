@@ -23,6 +23,14 @@ extension String {
     }
 }
 
+// Exposed to Objective-C as `DeviceCalendarPlugin`, the pluginClass in
+// pubspec.yaml, so GeneratedPluginRegistrant.m registers this class directly
+// (`@import device_calendar;`). That replaced a three-line Objective-C shim
+// (DeviceCalendarPlugin.h/.m) which only forwarded registerWithRegistrar: here:
+// Swift Package Manager cannot compile Objective-C and Swift in one target, and
+// the shim would have needed its own target importing this one's generated
+// header, just to forward a single call. The Swift name stays the same.
+@objc(DeviceCalendarPlugin)
 public class SwiftDeviceCalendarPlugin: NSObject, FlutterPlugin, EKEventViewDelegate, UINavigationControllerDelegate {
     struct DeviceCalendar: Codable {
         let id: String
