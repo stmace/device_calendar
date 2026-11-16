@@ -1294,10 +1294,19 @@ extension UIColor {
         var fBlue : CGFloat = 0
         var fAlpha: CGFloat = 0
         if self.getRed(&fRed, green: &fGreen, blue: &fBlue, alpha: &fAlpha) {
-            let iRed = Int(fRed * 255.0)
-            let iGreen = Int(fGreen * 255.0)
-            let iBlue = Int(fBlue * 255.0)
-            let iAlpha = Int(fAlpha * 255.0)
+            // Rounded, not truncated (2026-10-26). `Int(x * 255.0)` drops the
+            // fraction, so a channel written as n/255 that comes back from
+            // CGColor a hair under n read as n - 1: TaskIt saw its own calendar
+            // colour as "different" on every pass and rewrote it, and each
+            // rewrite posted EKEventStoreChanged. Clamped because getRed on an
+            // extended-range colour can return components outside 0...1.
+            func channel(_ component: CGFloat) -> Int {
+                return min(255, max(0, Int((component * 255.0).rounded())))
+            }
+            let iRed = channel(fRed)
+            let iGreen = channel(fGreen)
+            let iBlue = channel(fBlue)
+            let iAlpha = channel(fAlpha)
 
             //  (Bits 24-31 are alpha, 16-23 are red, 8-15 are green, 0-7 are blue).
             let rgb = (iAlpha << 24) + (iRed << 16) + (iGreen << 8) + iBlue
