@@ -14,12 +14,19 @@ A new flutter plugin project.
   s.source           = { :path => '.' }
   s.swift_version = '5.0'
   s.source_files = 'device_calendar/Sources/device_calendar/**/*.swift'
-  s.dependency 'Flutter'
-  s.frameworks = 'EventKit', 'EventKitUI'
+  # One copy of the source for iOS and macOS (pubspec sharedDarwinSource).
+  s.ios.dependency 'Flutter'
+  s.osx.dependency 'FlutterMacOS'
+  # EventKitUI (the event sheet) is iOS only.
+  s.ios.frameworks = 'EventKit', 'EventKitUI'
+  s.osx.frameworks = 'EventKit'
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
 
   # Flutter's minimum, and the Package.swift platform. Was '8.0', below
   # anything current Flutter can build for.
   s.ios.deployment_target = '13.0'
+  # macOS 14 is where full-access calendar permission (requestFullAccessToEvents)
+  # arrives; matches Package.swift.
+  s.osx.deployment_target = '14.0'
 end
 

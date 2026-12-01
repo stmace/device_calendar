@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Added macOS support (macOS 14+). iOS and macOS share one copy of the Swift source: the plugin directory is now `darwin/` (`sharedDarwinSource: true`), with one `Package.swift` and one podspec for both platforms. `showiOSEventModal` is not available on macOS (EventKitUI does not exist there) and returns an error with code `501`. Apps need the `com.apple.security.personal-information.calendars` entitlement and `NSCalendarsFullAccessUsageDescription`.
+- The Swift class is now named `DeviceCalendarPlugin` (it was already exposed to Objective-C under that name); `SwiftDeviceCalendarPlugin` remains as a typealias.
+- `requestPermissions` now answers on the main thread on iOS and macOS.
+- A calendar whose colour has no RGB components is reported as opaque red instead of crashing `retrieveCalendars`.
 - Added read-only `Event.iCalUID`: the event's iCalendar (RFC 5545) UID. Android reads `CalendarContract.Events.UID_2445`; iOS sends `calendarItemExternalIdentifier` (the same value as `eventId`). Null when the provider has none. `eventId` is unchanged on both platforms, and `iCalUID` is never sent on create/update.
 
 ## [4.3.1](https://github.com/builttoroam/device_calendar/releases/tag/4.3.1)

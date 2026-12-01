@@ -1,8 +1,19 @@
 import EventKit
+import Foundation
+
+// One source file for both Apple platforms (pubspec `sharedDarwinSource: true`).
+// EventKit itself is the same on iOS and macOS; what differs is the Flutter
+// module, the colour class, and EventKitUI, which native macOS does not have.
+#if os(iOS)
 import EventKitUI
 import Flutter
-import Foundation
 import UIKit
+typealias PlatformColor = UIColor
+#elseif os(macOS)
+import AppKit
+import FlutterMacOS
+typealias PlatformColor = NSColor
+#endif
 
 extension Date {
     var millisecondsSinceEpoch: Double { return self.timeIntervalSince1970 * 1000.0 }
@@ -29,9 +40,15 @@ extension String {
 // (DeviceCalendarPlugin.h/.m) which only forwarded registerWithRegistrar: here:
 // Swift Package Manager cannot compile Objective-C and Swift in one target, and
 // the shim would have needed its own target importing this one's generated
-// header, just to forward a single call. The Swift name stays the same.
+// header, just to forward a single call.
+//
+// The Swift name is `DeviceCalendarPlugin` too, because the macOS registrant is
+// Swift (GeneratedPluginRegistrant.swift calls `DeviceCalendarPlugin.register`)
+// and so looks the class up by its Swift name, where iOS's Objective-C
+// registrant uses the @objc one. The old Swift name survives as a typealias
+// below.
 @objc(DeviceCalendarPlugin)
-public class SwiftDeviceCalendarPlugin: NSObject, FlutterPlugin, EKEventViewDelegate, UINavigationControllerDelegate {
+public class DeviceCalendarPlugin: NSObject, FlutterPlugin {
     struct DeviceCalendar: Codable {
         let id: String
         let name: String
@@ -107,6 +124,8 @@ public class SwiftDeviceCalendarPlugin: NSObject, FlutterPlugin, EKEventViewDele
     static let channelName = "plugins.builttoroam.com/device_calendar"
     let notFoundErrorCode = "404"
     let notAllowed = "405"
+    let notSupportedErrorCode = "501"
+    let eventModalNotSupportedOnMacMessage = "showiOSEventModal is not supported on macOS: EventKitUI's EKEventViewController does not exist there"
     let genericError = "500"
     let unauthorizedErrorCode = "401"
     let unauthorizedErrorMessage = "The user has not allowed this application to modify their calendar(s)"
@@ -169,8 +188,13 @@ public class SwiftDeviceCalendarPlugin: NSObject, FlutterPlugin, EKEventViewDele
     var flutterResult : FlutterResult?
 
     public static func register(with registrar: FlutterPluginRegistrar) {
-        let channel = FlutterMethodChannel(name: channelName, binaryMessenger: registrar.messenger())
-        let instance = SwiftDeviceCalendarPlugin()
+        #if os(iOS)
+        let messenger = registrar.messenger()
+        #else
+        let messenger = registrar.messenger
+        #endif
+        let channel = FlutterMethodChannel(name: channelName, binaryMessenger: messenger)
+        let instance = DeviceCalendarPlugin()
         registrar.addMethodCallDelegate(instance, channel: channel)
     }
 
@@ -195,8 +219,18 @@ public class SwiftDeviceCalendarPlugin: NSObject, FlutterPlugin, EKEventViewDele
         case deleteCalendarMethod:
             deleteCalendar(call, result)
         case showEventModalMethod:
+            #if os(iOS)
             self.flutterResult = result
             showEventModal(call, result)
+            #else
+            // Answered with an error rather than FlutterMethodNotImplemented so
+            // the Dart side gets a Result carrying the reason, not a
+            // MissingPluginException.
+            result(FlutterError(
+                code: notSupportedErrorCode,
+                message: eventModalNotSupportedOnMacMessage,
+                details: nil))
+            #endif
         case updateCalendarColor:
             updateCalendarColor(call, result)
         default:
@@ -286,8 +320,8 @@ public class SwiftDeviceCalendarPlugin: NSObject, FlutterPlugin, EKEventViewDele
             for source in sources {
                 let calendar = EKCalendar(for: .event, eventStore: self.eventStore)
                 calendar.title = title
-                calendar.cgColor = calendarColor.flatMap { UIColor(hex: $0)?.cgColor }
-                    ?? UIColor.red.cgColor
+                calendar.cgColor = calendarColor.flatMap { PlatformColor(hex: $0)?.cgColor }
+                    ?? PlatformColor.red.cgColor
                 calendar.source = source
 
                 do {
@@ -322,7 +356,7 @@ public class SwiftDeviceCalendarPlugin: NSObject, FlutterPlugin, EKEventViewDele
         }
 
         // Update the calendar color
-        calendar.cgColor = UIColorFromRGB(color).cgColor
+        calendar.cgColor = platformColorFromRGB(color).cgColor
 
         // Save the changes
         do {
@@ -333,13 +367,28 @@ public class SwiftDeviceCalendarPlugin: NSObject, FlutterPlugin, EKEventViewDele
         }
     }
 
-    func UIColorFromRGB(_ rgbValue: Int) -> UIColor {
-        return UIColor(
+    func platformColorFromRGB(_ rgbValue: Int) -> PlatformColor {
+        return PlatformColor.fromSRGB(
             red: CGFloat((rgbValue & 0xFF0000) >> 16) / 255.0,
             green: CGFloat((rgbValue & 0x00FF00) >> 8) / 255.0,
             blue: CGFloat(rgbValue & 0x0000FF) / 255.0,
             alpha: CGFloat(1.0)
         )
+    }
+
+    /// A calendar's colour as the ARGB int the Dart side expects.
+    ///
+    /// On macOS `NSColor(cgColor:)` is failable and a colour outside an RGB
+    /// space has no components to read, so both platforms fall back to opaque
+    /// red (the same default `createCalendar` writes) instead of trapping.
+    private func argb(of cgColor: CGColor?) -> Int {
+        let fallback = 0xFFFF0000
+        guard let cgColor = cgColor else { return fallback }
+        #if os(iOS)
+        return UIColor(cgColor: cgColor).rgb() ?? fallback
+        #else
+        return NSColor(cgColor: cgColor)?.rgb() ?? fallback
+        #endif
     }
 
     private func retrieveCalendars(_ result: @escaping FlutterResult) {
@@ -353,7 +402,7 @@ public class SwiftDeviceCalendarPlugin: NSObject, FlutterPlugin, EKEventViewDele
                     name: ekCalendar.title,
                     isReadOnly: !ekCalendar.allowsContentModifications,
                     isDefault: defaultCalendar?.calendarIdentifier == ekCalendar.calendarIdentifier,
-                    color: UIColor(cgColor: ekCalendar.cgColor).rgb()!,
+                    color: argb(of: ekCalendar.cgColor),
                     accountName: ekCalendar.source.title,
                     accountType: getAccountType(ekCalendar.source.sourceType))
                 calendars.append(calendar)
@@ -1151,69 +1200,6 @@ public class SwiftDeviceCalendarPlugin: NSObject, FlutterPlugin, EKEventViewDele
         }, result: result)
     }
 
-    private func showEventModal(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
-            checkPermissionsThenExecute(permissionsGrantedAction: {
-                let arguments = call.arguments as! Dictionary<String, AnyObject>
-                let eventId = arguments[eventIdArgument] as! String
-                // Was `eventStore.event(withIdentifier:)`, which resolveEvent's
-                // own doc comment describes as always returning nil for the
-                // identifiers this plugin hands out -- and it did: presenting
-                // the sheet for a real pending invitation failed with "The
-                // event with the ID %@ could not be found". Same bug as the two
-                // resolveEvent was written to end; this path was missed because
-                // nothing called it. calendarId is not on the channel for this
-                // method, so the scan falls back to every calendar.
-                let event = self.resolveEvent(eventId: eventId, calendarId: nil)
-
-                if event != nil {
-                    let eventController = EKEventViewController()
-                    eventController.event = event!
-                    eventController.delegate = self
-                    eventController.allowsEditing = true
-                    eventController.allowsCalendarPreview = true
-
-                    let flutterViewController = getTopMostViewController()
-                    let navigationController = UINavigationController(rootViewController: eventController)
-
-                    navigationController.toolbar.isTranslucent = false
-                    navigationController.toolbar.tintColor = .blue
-                    navigationController.toolbar.backgroundColor = .white
-
-                    flutterViewController.present(navigationController, animated: true, completion: nil)
-
-
-                } else {
-                    result(FlutterError(code: self.genericError, message: self.eventNotFoundErrorMessageFormat, details: nil))
-                }
-            }, result: result)
-        }
-
-        public func eventViewController(_ controller: EKEventViewController, didCompleteWith action: EKEventViewAction) {
-            controller.dismiss(animated: true, completion: nil)
-
-            if flutterResult != nil {
-                switch action {
-                case .done:
-                    flutterResult!(nil)
-                case .responded:
-                    flutterResult!(nil)
-                case .deleted:
-                    flutterResult!(nil)
-                @unknown default:
-                    flutterResult!(nil)
-                }
-            }
-        }
-
-        private func getTopMostViewController() -> UIViewController {
-             var topController: UIViewController? = UIApplication.shared.keyWindow?.rootViewController
-             while ((topController?.presentedViewController) != nil) {
-               topController = topController?.presentedViewController
-             }
-
-             return topController!
-        }
-
     private func finishWithUnauthorizedError(result: @escaping FlutterResult) {
         result(FlutterError(code:self.unauthorizedErrorCode, message: self.unauthorizedErrorMessage, details: nil))
     }
@@ -1257,28 +1243,105 @@ public class SwiftDeviceCalendarPlugin: NSObject, FlutterPlugin, EKEventViewDele
             completion(true)
             return
         }
-        if #available(iOS 17, *) {
+        // EventKit calls back on an arbitrary queue; the channel reply belongs
+        // on the main thread (the macOS embedder is the stricter of the two).
+        let finish: (Bool) -> Void = { accessGranted in
+            DispatchQueue.main.async { completion(accessGranted) }
+        }
+        if #available(iOS 17, macOS 14, *) {
             eventStore.requestFullAccessToEvents {
                 (accessGranted: Bool, _: Error?) in
-                completion(accessGranted)
+                finish(accessGranted)
             }
         } else {
             eventStore.requestAccess(to: .event, completion: {
                 (accessGranted: Bool, _: Error?) in
-                completion(accessGranted)
+                finish(accessGranted)
             })
         }
     }
 
     private func hasEventPermissions() -> Bool {
         let status = EKEventStore.authorizationStatus(for: .event)
-        if #available(iOS 17, *) {
+        if #available(iOS 17, macOS 14, *) {
             return status == EKAuthorizationStatus.fullAccess
         } else {
             return status == EKAuthorizationStatus.authorized
         }
     }
 }
+
+/// The class's name before macOS support; kept so existing references compile.
+public typealias SwiftDeviceCalendarPlugin = DeviceCalendarPlugin
+
+#if os(iOS)
+// The event sheet is EventKitUI, which is iOS (and Catalyst) only. On macOS
+// `showiOSEventModal` answers with a 501 FlutterError from `handle`.
+extension DeviceCalendarPlugin: EKEventViewDelegate, UINavigationControllerDelegate {
+    fileprivate func showEventModal(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+        checkPermissionsThenExecute(permissionsGrantedAction: {
+            let arguments = call.arguments as! Dictionary<String, AnyObject>
+            let eventId = arguments[eventIdArgument] as! String
+            // Was `eventStore.event(withIdentifier:)`, which resolveEvent's
+            // own doc comment describes as always returning nil for the
+            // identifiers this plugin hands out -- and it did: presenting
+            // the sheet for a real pending invitation failed with "The
+            // event with the ID %@ could not be found". Same bug as the two
+            // resolveEvent was written to end; this path was missed because
+            // nothing called it. calendarId is not on the channel for this
+            // method, so the scan falls back to every calendar.
+            let event = self.resolveEvent(eventId: eventId, calendarId: nil)
+
+            if event != nil {
+                let eventController = EKEventViewController()
+                eventController.event = event!
+                eventController.delegate = self
+                eventController.allowsEditing = true
+                eventController.allowsCalendarPreview = true
+
+                let flutterViewController = getTopMostViewController()
+                let navigationController = UINavigationController(rootViewController: eventController)
+
+                navigationController.toolbar.isTranslucent = false
+                navigationController.toolbar.tintColor = .blue
+                navigationController.toolbar.backgroundColor = .white
+
+                flutterViewController.present(navigationController, animated: true, completion: nil)
+
+
+            } else {
+                result(FlutterError(code: self.genericError, message: self.eventNotFoundErrorMessageFormat, details: nil))
+            }
+        }, result: result)
+    }
+
+    public func eventViewController(_ controller: EKEventViewController, didCompleteWith action: EKEventViewAction) {
+        controller.dismiss(animated: true, completion: nil)
+
+        if flutterResult != nil {
+            switch action {
+            case .done:
+                flutterResult!(nil)
+            case .responded:
+                flutterResult!(nil)
+            case .deleted:
+                flutterResult!(nil)
+            @unknown default:
+                flutterResult!(nil)
+            }
+        }
+    }
+
+    private func getTopMostViewController() -> UIViewController {
+         var topController: UIViewController? = UIApplication.shared.keyWindow?.rootViewController
+         while ((topController?.presentedViewController) != nil) {
+           topController = topController?.presentedViewController
+         }
+
+         return topController!
+    }
+}
+#endif
 
 extension Date {
     func convert(from initTimeZone: TimeZone, to targetTimeZone: TimeZone) -> Date {
@@ -1287,13 +1350,37 @@ extension Date {
     }
 }
 
-extension UIColor {
+extension PlatformColor {
+    /// sRGB on both platforms. UIColor's component initialiser already is;
+    /// NSColor is asked for it by name so a colour written here reads back as
+    /// the same integers.
+    static func fromSRGB(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) -> PlatformColor {
+        #if os(iOS)
+        return UIColor(red: red, green: green, blue: blue, alpha: alpha)
+        #else
+        return NSColor(srgbRed: red, green: green, blue: blue, alpha: alpha)
+        #endif
+    }
+
+    /// Reads RGBA components, or false when the colour has none.
+    private func readComponents(_ red: inout CGFloat, _ green: inout CGFloat, _ blue: inout CGFloat, _ alpha: inout CGFloat) -> Bool {
+        #if os(iOS)
+        return self.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        #else
+        // NSColor.getRed raises an Objective-C exception for a colour that is
+        // not in an RGB space (grey, catalog, pattern), so convert first.
+        guard let srgb = self.usingColorSpace(.sRGB) else { return false }
+        srgb.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        return true
+        #endif
+    }
+
     func rgb() -> Int? {
         var fRed : CGFloat = 0
         var fGreen : CGFloat = 0
         var fBlue : CGFloat = 0
         var fAlpha: CGFloat = 0
-        if self.getRed(&fRed, green: &fGreen, blue: &fBlue, alpha: &fAlpha) {
+        if readComponents(&fRed, &fGreen, &fBlue, &fAlpha) {
             // Rounded, not truncated (2026-10-26). `Int(x * 255.0)` drops the
             // fraction, so a channel written as n/255 that comes back from
             // CGColor a hair under n read as n - 1: TaskIt saw its own calendar
@@ -1334,7 +1421,11 @@ extension UIColor {
                     g = CGFloat((hexNumber & 0x0000ff00) >> 8) / 255
                     b = CGFloat((hexNumber & 0x000000ff)) / 255
 
+                    #if os(iOS)
                     self.init(red: r, green: g, blue: b, alpha: a)
+                    #else
+                    self.init(srgbRed: r, green: g, blue: b, alpha: a)
+                    #endif
                     return
                 }
             }

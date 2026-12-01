@@ -43,3 +43,5 @@ Icon?
 
 **/.symlinks/
 Pods/
+
+/Flutter/ephemeral/

@@ -56,7 +56,8 @@ class Attendee {
       androidAttendeeDetails = AndroidAttendeeDetails.fromJson(json);
     }
 
-    if (Platform.isIOS) {
+    // macOS runs the same EventKit code as iOS and sends the same fields.
+    if (Platform.isIOS || Platform.isMacOS) {
       iosAttendeeDetails = IosAttendeeDetails.fromJson(json);
     }
   }

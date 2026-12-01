@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:device_calendar/device_calendar.dart';
 import 'package:device_calendar/src/common/error_codes.dart';
 import 'package:flutter/services.dart';
@@ -176,7 +178,16 @@ void main() {
     expect(newAttendee.emailAddress, equals(attendee.emailAddress));
     expect(newAttendee.role, equals(attendee.role));
     expect(newAttendee.isOrganiser, equals(attendee.isOrganiser));
-    expect(newAttendee.iosAttendeeDetails, isNull);
+    // Tests run on the host. A Mac host is now a supported platform (macOS
+    // shares the EventKit code and the attendee fields with iOS), so there the
+    // details object exists, with no status because none was serialised. A
+    // Linux host (CI) still gets none.
+    if (Platform.isMacOS) {
+      expect(newAttendee.iosAttendeeDetails, isNotNull);
+      expect(newAttendee.iosAttendeeDetails!.attendanceStatus, isNull);
+    } else {
+      expect(newAttendee.iosAttendeeDetails, isNull);
+    }
     expect(newAttendee.androidAttendeeDetails, isNull);
   });
 

@@ -119,3 +119,25 @@ For iOS 17+ support, add the following key/value pair as well.
 ```
 
 Note that on iOS, this is a Swift plugin. There is a known issue being tracked [here](https://github.com/flutter/flutter/issues/16049) by the Flutter team, where adding a plugin developed in Swift to an Objective-C project causes problems. If you run into such issues, please look at the suggested workarounds there.
+
+## macOS Integration
+
+macOS 14.0 or later. The macOS implementation is the same Swift source as iOS (the `darwin/` directory), so behaviour matches iOS except where noted.
+
+Set the app's deployment target to 14.0 (`MACOSX_DEPLOYMENT_TARGET` in the Runner project, and `platform :osx, '14.0'` in `macos/Podfile` if the app uses CocoaPods).
+
+Add the calendar entitlement to both `macos/Runner/DebugProfile.entitlements` and `macos/Runner/Release.entitlements` (required in the App Sandbox):
+
+```xml
+<key>com.apple.security.personal-information.calendars</key>
+<true/>
+```
+
+Add the usage string to `macos/Runner/Info.plist`:
+
+```xml
+<key>NSCalendarsFullAccessUsageDescription</key>
+<string>Access most functions for calendar viewing and editing.</string>
+```
+
+Not available on macOS: `showiOSEventModal` (EventKitUI's event sheet is iOS only). It completes with an error whose code is `501`. As on iOS, `retrieveEventColors` and `retrieveCalendarColors` are Android only.
