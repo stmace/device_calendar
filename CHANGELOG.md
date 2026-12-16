@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- Added `deleteEventOccurrence(calendarId, eventId, occurrenceStart)`: deletes exactly one occurrence, only when the calendar, the event ID and the occurrence's start all match, and never the rest of a series. It refuses read-only calendars, ambiguous matches, and events with attendees or an organizer (on Android, an organizer other than the calendar's own account), since deleting those could mail people. On Android it also refuses occurrences of a series that has never been synced to an account: the calendar provider does not apply single-occurrence cancellations to those. `deleteEvent` and `deleteEventInstance` are unchanged.
 - Added read-only `Event.iCalUID`: the event's iCalendar (RFC 5545) UID. Android reads `CalendarContract.Events.UID_2445`; iOS sends `calendarItemExternalIdentifier` (the same value as `eventId`). Null when the provider has none. `eventId` is unchanged on both platforms, and `iCalUID` is never sent on create/update.
 
 ## [4.3.1](https://github.com/builttoroam/device_calendar/releases/tag/4.3.1)

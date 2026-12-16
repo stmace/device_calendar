@@ -49,6 +49,7 @@ private const val CREATE_OR_UPDATE_EVENT_REQUEST_CODE = RETRIEVE_CALENDAR_REQUES
 private const val DELETE_EVENT_REQUEST_CODE = CREATE_OR_UPDATE_EVENT_REQUEST_CODE + 1
 private const val REQUEST_PERMISSIONS_REQUEST_CODE = DELETE_EVENT_REQUEST_CODE + 1
 private const val DELETE_CALENDAR_REQUEST_CODE = REQUEST_PERMISSIONS_REQUEST_CODE + 1
+private const val DELETE_EVENT_OCCURRENCE_REQUEST_CODE = DELETE_CALENDAR_REQUEST_CODE + 1
 
 class CalendarDelegate(binding: ActivityPluginBinding?, context: Context) :
     PluginRegistry.RequestPermissionsResultListener {
@@ -123,6 +124,14 @@ class CalendarDelegate(binding: ActivityPluginBinding?, context: Context) :
                     deleteEvent(
                         cachedValues.calendarId,
                         cachedValues.eventId,
+                        cachedValues.pendingChannelResult
+                    )
+                }
+                DELETE_EVENT_OCCURRENCE_REQUEST_CODE -> {
+                    deleteEventOccurrence(
+                        cachedValues.calendarId,
+                        cachedValues.eventId,
+                        cachedValues.occurrenceStart,
                         cachedValues.pendingChannelResult
                     )
                 }
@@ -865,6 +874,256 @@ class CalendarDelegate(binding: ActivityPluginBinding?, context: Context) :
             parameters.eventId = eventId
             requestPermissions(parameters)
         }
+    }
+
+    /**
+     * Deletes one occurrence of one event, or nothing.
+     *
+     * For calendars the app does not own. Unlike [deleteEvent], the calendar, the event ID and the
+     * occurrence's start must all match, and anything unclear is refused.
+     */
+    fun deleteEventOccurrence(
+        calendarId: String?,
+        eventId: String?,
+        occurrenceStart: Long?,
+        pendingChannelResult: MethodChannel.Result
+    ) {
+        val calendarIdNumber = calendarId?.toLongOrNull()
+        val eventIdNumber = eventId?.toLongOrNull()
+        if (calendarIdNumber == null || eventIdNumber == null || occurrenceStart == null) {
+            finishWithError(
+                EC.INVALID_ARGUMENT,
+                EM.DELETE_OCCURRENCE_ARGUMENTS_NOT_VALID_MESSAGE,
+                pendingChannelResult
+            )
+            return
+        }
+
+        if (!arePermissionsGranted()) {
+            val parameters = CalendarMethodsParametersCacheModel(
+                pendingChannelResult,
+                DELETE_EVENT_OCCURRENCE_REQUEST_CODE,
+                calendarId
+            )
+            parameters.eventId = eventId
+            parameters.occurrenceStart = occurrenceStart
+            requestPermissions(parameters)
+            return
+        }
+
+        val failure = try {
+            val calendar = retrieveCalendar(calendarId, pendingChannelResult, true)
+            when {
+                calendar == null -> OccurrenceDeletionFailure(
+                    EC.NOT_FOUND,
+                    "The calendar with the ID $calendarId could not be found"
+                )
+                calendar.isReadOnly -> OccurrenceDeletionFailure(
+                    EC.NOT_ALLOWED,
+                    "Calendar with ID $calendarId is read-only"
+                )
+                else -> removeOccurrence(
+                    _context!!.contentResolver,
+                    calendarIdNumber,
+                    calendar.ownerAccount,
+                    eventIdNumber,
+                    occurrenceStart
+                )
+            }
+        } catch (e: Exception) {
+            OccurrenceDeletionFailure(EC.GENERIC_ERROR, e.message)
+        }
+
+        if (failure == null) {
+            finishWithSuccess(true, pendingChannelResult)
+        } else {
+            finishWithError(failure.code, failure.message, pendingChannelResult)
+        }
+    }
+
+    private class OccurrenceDeletionFailure(val code: String, val message: String?)
+
+    /** The [Events] columns that decide whether, and how, an occurrence may be deleted. */
+    private class OccurrenceDeletionRow(
+        val calendarId: Long,
+        val dtStart: Long?,
+        val isRecurring: Boolean,
+        val isException: Boolean,
+        val isSeriesSynced: Boolean,
+        val originalId: Long?,
+        val isCancelled: Boolean,
+        val isDeleted: Boolean,
+        val organizer: String?,
+        val isOrganizer: Boolean?
+    )
+
+    /** Returns null once the occurrence is gone; otherwise why nothing was deleted. */
+    private fun removeOccurrence(
+        contentResolver: ContentResolver,
+        calendarId: Long,
+        ownerAccount: String?,
+        eventId: Long,
+        occurrenceStart: Long
+    ): OccurrenceDeletionFailure? {
+        val notFound = OccurrenceDeletionFailure(
+            EC.NOT_FOUND,
+            "The event with the ID $eventId could not be found"
+        )
+
+        val row = queryOccurrenceDeletionRow(contentResolver, eventId) ?: return notFound
+        if (row.calendarId != calendarId || row.isDeleted) return notFound
+        // A cancelled exception is an occurrence that has already been deleted.
+        if (row.isException && row.isCancelled) return notFound
+
+        if (row.isRecurring) {
+            val matches = countInstancesStartingAt(contentResolver, eventId, occurrenceStart)
+            if (matches == 0) return notFound
+            if (matches > 1) {
+                return OccurrenceDeletionFailure(
+                    EC.AMBIGUOUS_EVENT,
+                    "More than one occurrence matches the event ID $eventId, so nothing was deleted"
+                )
+            }
+        } else if (row.dtStart != occurrenceStart) {
+            return notFound
+        }
+
+        // Deleting one of these can send a cancellation or a decline. An edited occurrence is a row of
+        // its own, so its series is checked too, in case the guests were only synced there.
+        val series = row.originalId?.let { queryOccurrenceDeletionRow(contentResolver, it) }
+        if (hasForeignOrganizer(row, ownerAccount) ||
+            hasAttendees(contentResolver, eventId) ||
+            (series != null && hasForeignOrganizer(series, ownerAccount)) ||
+            (row.originalId != null && hasAttendees(contentResolver, row.originalId))
+        ) {
+            return OccurrenceDeletionFailure(
+                EC.EVENT_HAS_PARTICIPANTS,
+                "The event with the ID $eventId has an organizer or attendees, so it was not deleted"
+            )
+        }
+
+        // The provider ties a cancelled occurrence to its series by the series' sync ID. Without one it
+        // accepts the cancellation, but hides the whole series until it next rebuilds its instances, and
+        // then shows the cancelled occurrence again.
+        if ((row.isRecurring || row.isException) && !row.isSeriesSynced) {
+            return OccurrenceDeletionFailure(
+                EC.UNSYNCED_SERIES,
+                "The event with the ID $eventId belongs to a series that has not been synced to an account, " +
+                    "so a single occurrence cannot be deleted"
+            )
+        }
+
+        val eventUri = ContentUris.withAppendedId(Events.CONTENT_URI, eventId)
+        if (row.isRecurring) {
+            val values = ContentValues()
+            values.put(Events.ORIGINAL_INSTANCE_TIME, occurrenceStart)
+            values.put(Events.STATUS, Events.STATUS_CANCELED)
+            val inserted = contentResolver.insert(
+                ContentUris.withAppendedId(Events.CONTENT_EXCEPTION_URI, eventId),
+                values
+            )
+            // The provider refuses some series, such as those with only an RDATE.
+            return if (inserted != null) null else OccurrenceDeletionFailure(
+                EC.GENERIC_ERROR,
+                "The occurrence of the event with the ID $eventId could not be deleted"
+            )
+        }
+
+        val changed = if (row.isException) {
+            // Cancel an edited occurrence rather than delete its row: without the row, the series would
+            // show the original occurrence again.
+            val values = ContentValues()
+            values.put(Events.STATUS, Events.STATUS_CANCELED)
+            contentResolver.update(eventUri, values, null, null)
+        } else {
+            contentResolver.delete(eventUri, null, null)
+        }
+        return if (changed > 0) null else notFound
+    }
+
+    private fun queryOccurrenceDeletionRow(
+        contentResolver: ContentResolver,
+        eventId: Long
+    ): OccurrenceDeletionRow? {
+        val cursor = contentResolver.query(
+            ContentUris.withAppendedId(Events.CONTENT_URI, eventId),
+            Cst.OCCURRENCE_DELETION_PROJECTION,
+            null,
+            null,
+            null
+        ) ?: throw IllegalStateException("The event with the ID $eventId could not be read")
+
+        return cursor.use {
+            if (!it.moveToFirst()) return null
+
+            fun longOrNull(index: Int): Long? = if (it.isNull(index)) null else it.getLong(index)
+
+            val originalId = longOrNull(Cst.OCCURRENCE_DELETION_ORIGINAL_ID_INDEX)
+            val originalSyncId = it.getString(Cst.OCCURRENCE_DELETION_ORIGINAL_SYNC_ID_INDEX)
+            val isException = originalId != null || !originalSyncId.isNullOrEmpty()
+            val seriesSyncId =
+                if (isException) originalSyncId else it.getString(Cst.OCCURRENCE_DELETION_SYNC_ID_INDEX)
+            val status = longOrNull(Cst.OCCURRENCE_DELETION_STATUS_INDEX)
+            OccurrenceDeletionRow(
+                calendarId = it.getLong(Cst.OCCURRENCE_DELETION_CALENDAR_ID_INDEX),
+                dtStart = longOrNull(Cst.OCCURRENCE_DELETION_DTSTART_INDEX),
+                isRecurring = !it.getString(Cst.OCCURRENCE_DELETION_RRULE_INDEX).isNullOrEmpty() ||
+                    !it.getString(Cst.OCCURRENCE_DELETION_RDATE_INDEX).isNullOrEmpty(),
+                isException = isException,
+                isSeriesSynced = !seriesSyncId.isNullOrEmpty(),
+                originalId = originalId,
+                // Compared only when set: STATUS_TENTATIVE is 0, which a null would read as.
+                isCancelled = status == Events.STATUS_CANCELED.toLong(),
+                isDeleted = it.getInt(Cst.OCCURRENCE_DELETION_DELETED_INDEX) != 0,
+                organizer = it.getString(Cst.OCCURRENCE_DELETION_ORGANIZER_INDEX),
+                isOrganizer = longOrNull(Cst.OCCURRENCE_DELETION_IS_ORGANIZER_INDEX)?.let { v -> v != 0L }
+            )
+        }
+    }
+
+    /** How many occurrences of the event start exactly at [occurrenceStart], the BEGIN that retrieveEvents returns. */
+    private fun countInstancesStartingAt(
+        contentResolver: ContentResolver,
+        eventId: Long,
+        occurrenceStart: Long
+    ): Int {
+        // Not Instances.query(), which leaves out calendars hidden in the calendar app.
+        val uriBuilder = CalendarContract.Instances.CONTENT_URI.buildUpon()
+        ContentUris.appendId(uriBuilder, occurrenceStart - DateUtils.DAY_IN_MILLIS)
+        ContentUris.appendId(uriBuilder, occurrenceStart + DateUtils.DAY_IN_MILLIS)
+        val cursor = contentResolver.query(
+            uriBuilder.build(),
+            arrayOf(CalendarContract.Instances.BEGIN),
+            "${CalendarContract.Instances.EVENT_ID} = ?",
+            arrayOf(eventId.toString()),
+            null
+        ) ?: throw IllegalStateException("The occurrences of the event with the ID $eventId could not be read")
+
+        return cursor.use {
+            var count = 0
+            while (it.moveToNext()) {
+                if (it.getLong(0) == occurrenceStart) count++
+            }
+            count
+        }
+    }
+
+    /** A new event's organizer defaults to the calendar's owner account, so only another one is foreign. */
+    private fun hasForeignOrganizer(row: OccurrenceDeletionRow, ownerAccount: String?): Boolean {
+        return row.isOrganizer == false ||
+            (!row.organizer.isNullOrEmpty() && !row.organizer.equals(ownerAccount, ignoreCase = true))
+    }
+
+    private fun hasAttendees(contentResolver: ContentResolver, eventId: Long): Boolean {
+        val cursor = contentResolver.query(
+            CalendarContract.Attendees.CONTENT_URI,
+            arrayOf(CalendarContract.Attendees._ID),
+            "${CalendarContract.Attendees.EVENT_ID} = ?",
+            arrayOf(eventId.toString()),
+            null
+        ) ?: throw IllegalStateException("The attendees of the event with the ID $eventId could not be read")
+
+        return cursor.use { it.count > 0 }
     }
 
     private fun arePermissionsGranted(): Boolean {

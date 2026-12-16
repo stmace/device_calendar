@@ -8,6 +8,8 @@ class ErrorMessages {
       'A valid instance of the RetrieveEventsParams class is required. Must the event ids to filter by or the start and end date to filter by or a combination of these';
   static const String deleteEventInvalidArgumentsMessage =
       'Calendar ID and/or Event ID argument(s) have not been specified or are invalid';
+  static const String deleteEventOccurrenceStartMissingMessage =
+      'The start of the occurrence to delete has not been specified';
   static const String createOrUpdateEventInvalidArgumentsMessageAllDay =
       "To create or update an all day event you must provide calendar ID, event with a title and event's start date";
   static const String createOrUpdateEventInvalidArgumentsMessage =

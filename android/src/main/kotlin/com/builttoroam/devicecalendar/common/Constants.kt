@@ -91,6 +91,32 @@ class Constants {
             CalendarContract.Instances.END
         )
 
+        const val OCCURRENCE_DELETION_CALENDAR_ID_INDEX: Int = 0
+        const val OCCURRENCE_DELETION_DTSTART_INDEX: Int = 1
+        const val OCCURRENCE_DELETION_RRULE_INDEX: Int = 2
+        const val OCCURRENCE_DELETION_RDATE_INDEX: Int = 3
+        const val OCCURRENCE_DELETION_ORIGINAL_ID_INDEX: Int = 4
+        const val OCCURRENCE_DELETION_ORIGINAL_SYNC_ID_INDEX: Int = 5
+        const val OCCURRENCE_DELETION_STATUS_INDEX: Int = 6
+        const val OCCURRENCE_DELETION_DELETED_INDEX: Int = 7
+        const val OCCURRENCE_DELETION_ORGANIZER_INDEX: Int = 8
+        const val OCCURRENCE_DELETION_IS_ORGANIZER_INDEX: Int = 9
+        const val OCCURRENCE_DELETION_SYNC_ID_INDEX: Int = 10
+
+        val OCCURRENCE_DELETION_PROJECTION: Array<String> = arrayOf(
+            CalendarContract.Events.CALENDAR_ID,
+            CalendarContract.Events.DTSTART,
+            CalendarContract.Events.RRULE,
+            CalendarContract.Events.RDATE,
+            CalendarContract.Events.ORIGINAL_ID,
+            CalendarContract.Events.ORIGINAL_SYNC_ID,
+            CalendarContract.Events.STATUS,
+            CalendarContract.Events.DELETED,
+            CalendarContract.Events.ORGANIZER,
+            CalendarContract.Events.IS_ORGANIZER,
+            CalendarContract.Events._SYNC_ID
+        )
+
         const val ATTENDEE_ID_INDEX: Int = 0
         const val ATTENDEE_EVENT_ID_INDEX: Int = 1
         const val ATTENDEE_NAME_INDEX: Int = 2

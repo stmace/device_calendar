@@ -99,12 +99,18 @@ public class SwiftDeviceCalendarPlugin: NSObject, FlutterPlugin, EKEventViewDele
     static let channelName = "plugins.builttoroam.com/device_calendar"
     let notFoundErrorCode = "404"
     let notAllowed = "405"
+    let invalidArgumentErrorCode = "400"
+    let eventHasParticipantsErrorCode = "403"
+    let ambiguousEventErrorCode = "409"
     let genericError = "500"
     let unauthorizedErrorCode = "401"
     let unauthorizedErrorMessage = "The user has not allowed this application to modify their calendar(s)"
     let calendarNotFoundErrorMessageFormat = "The calendar with the ID %@ could not be found"
     let calendarReadOnlyErrorMessageFormat = "Calendar with ID %@ is read-only"
     let eventNotFoundErrorMessageFormat = "The event with the ID %@ could not be found"
+    let deleteOccurrenceInvalidArgumentsMessage = "Calendar ID, event ID and occurrence start are all required"
+    let eventHasParticipantsErrorMessageFormat = "The event with the ID %@ has an organizer or attendees, so it was not deleted"
+    let ambiguousEventErrorMessageFormat = "More than one occurrence matches the event ID %@, so nothing was deleted"
     let eventStore = EKEventStore()
     let requestPermissionsMethod = "requestPermissions"
     let hasPermissionsMethod = "hasPermissions"
@@ -116,6 +122,7 @@ public class SwiftDeviceCalendarPlugin: NSObject, FlutterPlugin, EKEventViewDele
     let deleteCalendarMethod = "deleteCalendar"
     let deleteEventMethod = "deleteEvent"
     let deleteEventInstanceMethod = "deleteEventInstance"
+    let deleteEventOccurrenceMethod = "deleteEventOccurrence"
     let showEventModalMethod = "showiOSEventModal"
     let updateCalendarColor = "updateCalendarColor"
     let calendarIdArgument = "calendarId"
@@ -151,6 +158,7 @@ public class SwiftDeviceCalendarPlugin: NSObject, FlutterPlugin, EKEventViewDele
     let remindersArgument = "reminders"
     let minutesArgument = "minutes"
     let followingInstancesArgument = "followingInstances"
+    let occurrenceStartArgument = "occurrenceStart"
     let calendarNameArgument = "calendarName"
     let calendarColorArgument = "calendarColor"
     let availabilityArgument = "availability"
@@ -182,6 +190,8 @@ public class SwiftDeviceCalendarPlugin: NSObject, FlutterPlugin, EKEventViewDele
             deleteEvent(call, result)
         case deleteEventInstanceMethod:
             deleteEvent(call, result)
+        case deleteEventOccurrenceMethod:
+            deleteEventOccurrence(call, result)
         case createCalendarMethod:
             createCalendar(call, result)
         case deleteCalendarMethod:
@@ -1139,6 +1149,81 @@ public class SwiftDeviceCalendarPlugin: NSObject, FlutterPlugin, EKEventViewDele
                     self.eventStore.reset()
                     result(FlutterError(code: self.genericError, message: error.localizedDescription, details: nil))
                 }
+            }
+        }, result: result)
+    }
+
+    /// Deletes one occurrence of one event, or nothing.
+    ///
+    /// For calendars the app does not own. `deleteEvent` is not safe there: its
+    /// date-range branch searches every calendar and takes the first ID match,
+    /// and its other branch removes future events and, through `resolveEvent`,
+    /// can fall back to a match in another calendar. Here the calendar, the ID
+    /// and the start must all match, and anything unclear is refused.
+    private func deleteEventOccurrence(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+        checkPermissionsThenExecute(permissionsGrantedAction: {
+            guard let arguments = call.arguments as? [String: Any],
+                  let calendarId = arguments[calendarIdArgument] as? String,
+                  let eventId = arguments[eventIdArgument] as? String, !eventId.isEmpty,
+                  let occurrenceStartNumber = arguments[occurrenceStartArgument] as? NSNumber
+            else {
+                result(FlutterError(code: self.invalidArgumentErrorCode, message: self.deleteOccurrenceInvalidArgumentsMessage, details: nil))
+                return
+            }
+
+            guard let ekCalendar = self.eventStore.calendar(withIdentifier: calendarId) else {
+                self.finishWithCalendarNotFoundError(result: result, calendarId: calendarId)
+                return
+            }
+
+            guard ekCalendar.allowsContentModifications else {
+                self.finishWithCalendarReadOnlyError(result: result, calendarId: calendarId)
+                return
+            }
+
+            // `createEventFromEkEvent` returns `startDate` as plain epoch
+            // milliseconds for every event, all-day ones included (local
+            // midnight), so the same comparison holds for all of them. The
+            // second of tolerance covers its truncation to whole milliseconds.
+            let occurrenceStart = occurrenceStartNumber.doubleValue / 1000.0
+            let day: TimeInterval = 24 * 60 * 60
+            let predicate = self.eventStore.predicateForEvents(
+                withStart: Date(timeIntervalSince1970: occurrenceStart - day),
+                end: Date(timeIntervalSince1970: occurrenceStart + day),
+                calendars: [ekCalendar])
+
+            let matches = self.eventStore.events(matching: predicate).filter { candidate in
+                guard candidate.calendar?.calendarIdentifier == calendarId,
+                      candidate.calendarItemExternalIdentifier == eventId || candidate.eventIdentifier == eventId,
+                      let start = candidate.startDate
+                else { return false }
+                return abs(start.timeIntervalSince1970 - occurrenceStart) < 1
+            }
+
+            guard let ekEvent = matches.first else {
+                self.finishWithEventNotFoundError(result: result, eventId: eventId)
+                return
+            }
+
+            guard matches.count == 1 else {
+                let message = String(format: self.ambiguousEventErrorMessageFormat, eventId)
+                result(FlutterError(code: self.ambiguousEventErrorCode, message: message, details: nil))
+                return
+            }
+
+            // Removing one of these can send a cancellation or a decline.
+            if ekEvent.organizer != nil || ekEvent.hasAttendees || !(ekEvent.attendees ?? []).isEmpty {
+                let message = String(format: self.eventHasParticipantsErrorMessageFormat, eventId)
+                result(FlutterError(code: self.eventHasParticipantsErrorCode, message: message, details: nil))
+                return
+            }
+
+            do {
+                try self.eventStore.remove(ekEvent, span: .thisEvent, commit: true)
+                result(true)
+            } catch {
+                self.eventStore.reset()
+                result(FlutterError(code: self.genericError, message: error.localizedDescription, details: nil))
             }
         }, result: result)
     }
