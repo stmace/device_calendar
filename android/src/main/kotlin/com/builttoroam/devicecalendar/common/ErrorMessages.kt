@@ -6,6 +6,8 @@ class ErrorMessages {
             "Calendar ID is not a number"
         const val EVENT_ID_CANNOT_BE_NULL_ON_DELETION_MESSAGE: String =
             "Event ID cannot be null on deletion"
+        const val DELETE_OCCURRENCE_ARGUMENTS_NOT_VALID_MESSAGE: String =
+            "Calendar ID, event ID and occurrence start are all required, and both IDs must be numbers"
         const val RETRIEVE_EVENTS_ARGUMENTS_NOT_VALID_MESSAGE: String =
             "Provided arguments (i.e. start, end and event ids) are null or empty"
         const val CREATE_EVENT_ARGUMENTS_NOT_VALID_MESSAGE: String =

@@ -195,6 +195,60 @@ class DeviceCalendarPlugin {
     );
   }
 
+  /// Deletes exactly one occurrence of one event, or nothing. Works for single and recurring events.\
+  /// Meant for calendars the app does not own, where deleting the wrong thing cannot be put right.
+  ///
+  /// The `calendarId` parameter is the id of the calendar the event must be in. No other calendar is searched\
+  /// The `eventId` parameter is the id of the event, as returned by [retrieveEvents]\
+  /// The `occurrenceStart` parameter is the start of the occurrence in milliseconds since the epoch,
+  /// as returned by [retrieveEvents] (`event.start.millisecondsSinceEpoch`)
+  ///
+  /// All three must match. The rest of a recurring series is never touched.
+  ///
+  /// Returns a [Result] with true once the occurrence has been deleted. Otherwise nothing was deleted and the
+  /// [Result] has an error whose message contains the platform's code:\
+  /// `404` the calendar, or a matching occurrence, was not found\
+  /// `405` the calendar is read-only\
+  /// `403` the event has attendees or an organizer (on Android, one other than the calendar's own account),
+  /// so deleting it could send mail to people\
+  /// `409` more than one occurrence matches\
+  /// `501` (Android) the series has never been synced to an account, where the system cannot delete a single occurrence\
+  /// `400`, `401` and `500` are invalid arguments, missing permission and any other failure
+  Future<Result<bool>> deleteEventOccurrence(
+    String? calendarId,
+    String? eventId,
+    int? occurrenceStart,
+  ) async {
+    return _invokeChannelMethod(
+      ChannelConstants.methodNameDeleteEventOccurrence,
+      assertParameters: (result) {
+        _validateCalendarIdParameter(
+          result,
+          calendarId,
+        );
+
+        _assertParameter(
+          result,
+          eventId?.isNotEmpty ?? false,
+          ErrorCodes.invalidArguments,
+          ErrorMessages.deleteEventInvalidArgumentsMessage,
+        );
+
+        _assertParameter(
+          result,
+          occurrenceStart != null,
+          ErrorCodes.invalidArguments,
+          ErrorMessages.deleteEventOccurrenceStartMissingMessage,
+        );
+      },
+      arguments: () => <String, Object?>{
+        ChannelConstants.parameterNameCalendarId: calendarId,
+        ChannelConstants.parameterNameEventId: eventId,
+        ChannelConstants.parameterNameOccurrenceStart: occurrenceStart,
+      },
+    );
+  }
+
   /// Creates or updates an event
   ///
   /// The `event` paramter specifies how event data should be saved into the calendar

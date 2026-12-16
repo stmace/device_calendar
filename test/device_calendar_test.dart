@@ -108,6 +108,62 @@ void main() {
     ]);
   });
 
+  test('DeleteEventOccurrence_PassesArguments_Correctly', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+      log.add(methodCall);
+      return true;
+    });
+
+    final result = await deviceCalendarPlugin.deleteEventOccurrence(
+        'fakeCalendarId', 'fakeEventId', 1797336000000);
+    expect(result.isSuccess, true);
+    expect(result.data, true);
+    expect(log, <Matcher>[
+      isMethodCall('deleteEventOccurrence', arguments: <String, dynamic>{
+        'calendarId': 'fakeCalendarId',
+        'eventId': 'fakeEventId',
+        'occurrenceStart': 1797336000000
+      })
+    ]);
+  });
+
+  test('DeleteEventOccurrence_Invalid_Arguments_Never_Reach_The_Channel',
+      () async {
+    final results = [
+      await deviceCalendarPlugin.deleteEventOccurrence(null, 'event', 1),
+      await deviceCalendarPlugin.deleteEventOccurrence('', 'event', 1),
+      await deviceCalendarPlugin.deleteEventOccurrence('calendar', null, 1),
+      await deviceCalendarPlugin.deleteEventOccurrence('calendar', '', 1),
+      await deviceCalendarPlugin.deleteEventOccurrence(
+          'calendar', 'event', null),
+    ];
+
+    for (final result in results) {
+      expect(result.isSuccess, false);
+      expect(result.errors, hasLength(1));
+      expect(result.errors[0].errorCode, equals(ErrorCodes.invalidArguments));
+    }
+    expect(log, isEmpty);
+  });
+
+  test('DeleteEventOccurrence_Surfaces_The_Native_Error', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+      throw PlatformException(
+          code: '403', message: 'The event has an organizer or attendees');
+    });
+
+    final result = await deviceCalendarPlugin.deleteEventOccurrence(
+        'fakeCalendarId', 'fakeEventId', 1797336000000);
+    expect(result.isSuccess, false);
+    expect(result.data, isNull);
+    expect(result.errors, hasLength(1));
+    expect(result.errors[0].errorCode, equals(ErrorCodes.platformSpecific));
+    expect(result.errors[0].errorMessage, contains('Code: 403'));
+    expect(result.errors[0].errorMessage, contains('organizer or attendees'));
+  });
+
   test('CreateEvent_Arguments_Invalid', () async {
     const String? fakeCalendarId = null;
     final event = Event(fakeCalendarId);

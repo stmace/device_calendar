@@ -7,6 +7,8 @@ class ChannelConstants {
   static const String methodNameRetrieveEvents = 'retrieveEvents';
   static const String methodNameDeleteEvent = 'deleteEvent';
   static const String methodNameDeleteEventInstance = 'deleteEventInstance';
+  static const String methodNameDeleteEventOccurrence =
+      'deleteEventOccurrence';
   static const String methodNameCreateOrUpdateEvent = 'createOrUpdateEvent';
   static const String methodNameCreateCalendar = 'createCalendar';
   static const String methodNameDeleteCalendar = 'deleteCalendar';
@@ -22,6 +24,7 @@ class ChannelConstants {
   static const String parameterNameEventIds = 'eventIds';
   static const String parameterNameEventStartDate = 'eventStartDate';
   static const String parameterNameEventEndDate = 'eventEndDate';
+  static const String parameterNameOccurrenceStart = 'occurrenceStart';
   static const String parameterNameFollowingInstances = 'followingInstances';
   static const String parameterNameCalendarName = 'calendarName';
   static const String parameterNameCalendarColor = 'calendarColor';
