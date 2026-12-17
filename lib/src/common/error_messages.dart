@@ -10,6 +10,8 @@ class ErrorMessages {
       'Calendar ID and/or Event ID argument(s) have not been specified or are invalid';
   static const String deleteEventOccurrenceStartMissingMessage =
       'The start of the occurrence to delete has not been specified';
+  static const String moveEventOccurrenceEndBeforeStartMessage =
+      'The new end of the event must not be before its new start';
   static const String createOrUpdateEventInvalidArgumentsMessageAllDay =
       "To create or update an all day event you must provide calendar ID, event with a title and event's start date";
   static const String createOrUpdateEventInvalidArgumentsMessage =

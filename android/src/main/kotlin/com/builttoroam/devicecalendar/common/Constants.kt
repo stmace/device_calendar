@@ -102,6 +102,7 @@ class Constants {
         const val OCCURRENCE_DELETION_ORGANIZER_INDEX: Int = 8
         const val OCCURRENCE_DELETION_IS_ORGANIZER_INDEX: Int = 9
         const val OCCURRENCE_DELETION_SYNC_ID_INDEX: Int = 10
+        const val OCCURRENCE_DELETION_ALL_DAY_INDEX: Int = 11
 
         val OCCURRENCE_DELETION_PROJECTION: Array<String> = arrayOf(
             CalendarContract.Events.CALENDAR_ID,
@@ -114,7 +115,8 @@ class Constants {
             CalendarContract.Events.DELETED,
             CalendarContract.Events.ORGANIZER,
             CalendarContract.Events.IS_ORGANIZER,
-            CalendarContract.Events._SYNC_ID
+            CalendarContract.Events._SYNC_ID,
+            CalendarContract.Events.ALL_DAY
         )
 
         const val ATTENDEE_ID_INDEX: Int = 0

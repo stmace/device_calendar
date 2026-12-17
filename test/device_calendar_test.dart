@@ -164,6 +164,86 @@ void main() {
     expect(result.errors[0].errorMessage, contains('organizer or attendees'));
   });
 
+  test('MoveEventOccurrence_PassesArguments_Correctly', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+      log.add(methodCall);
+      return true;
+    });
+
+    final result = await deviceCalendarPlugin.moveEventOccurrence(
+        'fakeCalendarId', 'fakeEventId', 1797336000000,
+        newStartMillis: 1797422400000, newEndMillis: 1797426000000);
+    expect(result.isSuccess, true);
+    expect(result.data, true);
+    expect(log, <Matcher>[
+      isMethodCall('moveEventOccurrence', arguments: <String, dynamic>{
+        'calendarId': 'fakeCalendarId',
+        'eventId': 'fakeEventId',
+        'occurrenceStart': 1797336000000,
+        'newStart': 1797422400000,
+        'newEnd': 1797426000000
+      })
+    ]);
+  });
+
+  test('MoveEventOccurrence_Zero_Length_Is_Allowed', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+      log.add(methodCall);
+      return true;
+    });
+
+    final result = await deviceCalendarPlugin.moveEventOccurrence(
+        'fakeCalendarId', 'fakeEventId', 1,
+        newStartMillis: 5, newEndMillis: 5);
+    expect(result.isSuccess, true);
+    expect(log, hasLength(1));
+  });
+
+  test('MoveEventOccurrence_Invalid_Arguments_Never_Reach_The_Channel',
+      () async {
+    final results = [
+      await deviceCalendarPlugin.moveEventOccurrence(null, 'event', 1,
+          newStartMillis: 2, newEndMillis: 3),
+      await deviceCalendarPlugin.moveEventOccurrence('', 'event', 1,
+          newStartMillis: 2, newEndMillis: 3),
+      await deviceCalendarPlugin.moveEventOccurrence('calendar', null, 1,
+          newStartMillis: 2, newEndMillis: 3),
+      await deviceCalendarPlugin.moveEventOccurrence('calendar', '', 1,
+          newStartMillis: 2, newEndMillis: 3),
+      await deviceCalendarPlugin.moveEventOccurrence('calendar', 'event', 1,
+          newStartMillis: 3, newEndMillis: 2),
+    ];
+
+    for (final result in results) {
+      expect(result.isSuccess, false);
+      expect(result.errors, hasLength(1));
+      expect(result.errors[0].errorCode, equals(ErrorCodes.invalidArguments));
+    }
+    expect(log, isEmpty);
+  });
+
+  test('MoveEventOccurrence_Surfaces_The_Native_Error', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+      throw PlatformException(
+          code: '422',
+          message:
+              'The event with the ID fakeEventId repeats or belongs to a repeating series, so it was not moved');
+    });
+
+    final result = await deviceCalendarPlugin.moveEventOccurrence(
+        'fakeCalendarId', 'fakeEventId', 1797336000000,
+        newStartMillis: 1797422400000, newEndMillis: 1797426000000);
+    expect(result.isSuccess, false);
+    expect(result.data, isNull);
+    expect(result.errors, hasLength(1));
+    expect(result.errors[0].errorCode, equals(ErrorCodes.platformSpecific));
+    expect(result.errors[0].errorMessage, contains('Code: 422'));
+    expect(result.errors[0].errorMessage, contains('repeating series'));
+  });
+
   test('CreateEvent_Arguments_Invalid', () async {
     const String? fakeCalendarId = null;
     final event = Event(fakeCalendarId);

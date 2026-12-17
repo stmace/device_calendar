@@ -23,6 +23,7 @@ private const val RETRIEVE_EVENTS_METHOD = "retrieveEvents"
 private const val DELETE_EVENT_METHOD = "deleteEvent"
 private const val DELETE_EVENT_INSTANCE_METHOD = "deleteEventInstance"
 private const val DELETE_EVENT_OCCURRENCE_METHOD = "deleteEventOccurrence"
+private const val MOVE_EVENT_OCCURRENCE_METHOD = "moveEventOccurrence"
 private const val CREATE_OR_UPDATE_EVENT_METHOD = "createOrUpdateEvent"
 private const val CREATE_CALENDAR_METHOD = "createCalendar"
 private const val DELETE_CALENDAR_METHOD = "deleteCalendar"
@@ -67,6 +68,8 @@ private const val REMINDERS_ARGUMENT = "reminders"
 private const val MINUTES_ARGUMENT = "minutes"
 private const val FOLLOWING_INSTANCES = "followingInstances"
 private const val OCCURRENCE_START_ARGUMENT = "occurrenceStart"
+private const val NEW_START_ARGUMENT = "newStart"
+private const val NEW_END_ARGUMENT = "newEnd"
 private const val CALENDAR_COLOR_ARGUMENT = "calendarColor"
 private const val LOCAL_ACCOUNT_NAME_ARGUMENT = "localAccountName"
 private const val EVENT_AVAILABILITY_ARGUMENT = "availability"
@@ -173,6 +176,23 @@ class DeviceCalendarPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
                     calendarId,
                     eventId,
                     occurrenceStart,
+                    result
+                )
+            }
+            MOVE_EVENT_OCCURRENCE_METHOD -> {
+                val calendarId = call.argument<String>(CALENDAR_ID_ARGUMENT)
+                val eventId = call.argument<String>(EVENT_ID_ARGUMENT)
+                // Number: the codec sends a small value as an Int, not a Long.
+                val occurrenceStart = call.argument<Number>(OCCURRENCE_START_ARGUMENT)?.toLong()
+                val newStart = call.argument<Number>(NEW_START_ARGUMENT)?.toLong()
+                val newEnd = call.argument<Number>(NEW_END_ARGUMENT)?.toLong()
+
+                _calendarDelegate.moveEventOccurrence(
+                    calendarId,
+                    eventId,
+                    occurrenceStart,
+                    newStart,
+                    newEnd,
                     result
                 )
             }

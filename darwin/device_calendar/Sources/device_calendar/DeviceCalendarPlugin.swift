@@ -129,6 +129,7 @@ public class DeviceCalendarPlugin: NSObject, FlutterPlugin {
     let invalidArgumentErrorCode = "400"
     let eventHasParticipantsErrorCode = "403"
     let ambiguousEventErrorCode = "409"
+    let eventRepeatsErrorCode = "422"
     let genericError = "500"
     let unauthorizedErrorCode = "401"
     let unauthorizedErrorMessage = "The user has not allowed this application to modify their calendar(s)"
@@ -138,6 +139,10 @@ public class DeviceCalendarPlugin: NSObject, FlutterPlugin {
     let deleteOccurrenceInvalidArgumentsMessage = "Calendar ID, event ID and occurrence start are all required"
     let eventHasParticipantsErrorMessageFormat = "The event with the ID %@ has an organizer or attendees, so it was not deleted"
     let ambiguousEventErrorMessageFormat = "More than one occurrence matches the event ID %@, so nothing was deleted"
+    let moveOccurrenceInvalidArgumentsMessage = "Calendar ID, event ID, occurrence start, new start and new end are all required, and the new end must not be before the new start"
+    let moveEventHasParticipantsErrorMessageFormat = "The event with the ID %@ has an organizer or attendees, so it was not moved"
+    let moveAmbiguousEventErrorMessageFormat = "More than one occurrence matches the event ID %@, so nothing was moved"
+    let moveEventRepeatsErrorMessageFormat = "The event with the ID %@ repeats or belongs to a repeating series, so it was not moved"
     let eventStore = EKEventStore()
     let requestPermissionsMethod = "requestPermissions"
     let hasPermissionsMethod = "hasPermissions"
@@ -150,6 +155,7 @@ public class DeviceCalendarPlugin: NSObject, FlutterPlugin {
     let deleteEventMethod = "deleteEvent"
     let deleteEventInstanceMethod = "deleteEventInstance"
     let deleteEventOccurrenceMethod = "deleteEventOccurrence"
+    let moveEventOccurrenceMethod = "moveEventOccurrence"
     let showEventModalMethod = "showiOSEventModal"
     let updateCalendarColor = "updateCalendarColor"
     let calendarIdArgument = "calendarId"
@@ -186,6 +192,8 @@ public class DeviceCalendarPlugin: NSObject, FlutterPlugin {
     let minutesArgument = "minutes"
     let followingInstancesArgument = "followingInstances"
     let occurrenceStartArgument = "occurrenceStart"
+    let newStartArgument = "newStart"
+    let newEndArgument = "newEnd"
     let calendarNameArgument = "calendarName"
     let calendarColorArgument = "calendarColor"
     let availabilityArgument = "availability"
@@ -224,6 +232,8 @@ public class DeviceCalendarPlugin: NSObject, FlutterPlugin {
             deleteEvent(call, result)
         case deleteEventOccurrenceMethod:
             deleteEventOccurrence(call, result)
+        case moveEventOccurrenceMethod:
+            moveEventOccurrence(call, result)
         case createCalendarMethod:
             createCalendar(call, result)
         case deleteCalendarMethod:
@@ -1238,24 +1248,8 @@ public class DeviceCalendarPlugin: NSObject, FlutterPlugin {
                 return
             }
 
-            // `createEventFromEkEvent` returns `startDate` as plain epoch
-            // milliseconds for every event, all-day ones included (local
-            // midnight), so the same comparison holds for all of them. The
-            // second of tolerance covers its truncation to whole milliseconds.
-            let occurrenceStart = occurrenceStartNumber.doubleValue / 1000.0
-            let day: TimeInterval = 24 * 60 * 60
-            let predicate = self.eventStore.predicateForEvents(
-                withStart: Date(timeIntervalSince1970: occurrenceStart - day),
-                end: Date(timeIntervalSince1970: occurrenceStart + day),
-                calendars: [ekCalendar])
-
-            let matches = self.eventStore.events(matching: predicate).filter { candidate in
-                guard candidate.calendar?.calendarIdentifier == calendarId,
-                      candidate.calendarItemExternalIdentifier == eventId || candidate.eventIdentifier == eventId,
-                      let start = candidate.startDate
-                else { return false }
-                return abs(start.timeIntervalSince1970 - occurrenceStart) < 1
-            }
+            let matches = self.occurrencesMatching(
+                calendar: ekCalendar, eventId: eventId, occurrenceStartMillis: occurrenceStartNumber)
 
             guard let ekEvent = matches.first else {
                 self.finishWithEventNotFoundError(result: result, eventId: eventId)
@@ -1277,6 +1271,106 @@ public class DeviceCalendarPlugin: NSObject, FlutterPlugin {
 
             do {
                 try self.eventStore.remove(ekEvent, span: .thisEvent, commit: true)
+                result(true)
+            } catch {
+                self.eventStore.reset()
+                result(FlutterError(code: self.genericError, message: error.localizedDescription, details: nil))
+            }
+        }, result: result)
+    }
+
+    /// The occurrences in `calendar` whose ID is `eventId` and whose start is
+    /// `occurrenceStartMillis`. Shared by the strict delete and the strict move.
+    private func occurrencesMatching(calendar ekCalendar: EKCalendar, eventId: String, occurrenceStartMillis: NSNumber) -> [EKEvent] {
+        // `createEventFromEkEvent` returns `startDate` as plain epoch
+        // milliseconds for every event, all-day ones included (local
+        // midnight), so the same comparison holds for all of them. The
+        // second of tolerance covers its truncation to whole milliseconds.
+        let calendarId = ekCalendar.calendarIdentifier
+        let occurrenceStart = occurrenceStartMillis.doubleValue / 1000.0
+        let day: TimeInterval = 24 * 60 * 60
+        let predicate = eventStore.predicateForEvents(
+            withStart: Date(timeIntervalSince1970: occurrenceStart - day),
+            end: Date(timeIntervalSince1970: occurrenceStart + day),
+            calendars: [ekCalendar])
+
+        return eventStore.events(matching: predicate).filter { candidate in
+            guard candidate.calendar?.calendarIdentifier == calendarId,
+                  candidate.calendarItemExternalIdentifier == eventId || candidate.eventIdentifier == eventId,
+                  let start = candidate.startDate
+            else { return false }
+            return abs(start.timeIntervalSince1970 - occurrenceStart) < 1
+        }
+    }
+
+    /// Moves one single event to a new start and end, or changes nothing.
+    ///
+    /// For calendars the app does not own. `createOrUpdateEvent` is not safe
+    /// there: it rewrites the title, notes, alarms, attendees and recurrence
+    /// from the Dart event, resolves the ID with fallbacks, and saves with
+    /// `.futureEvents`. Here the calendar, the ID and the current start must all
+    /// match, only `startDate` and `endDate` are set, and repeating events are
+    /// refused: moving one occurrence changes the occurrence's identity.
+    private func moveEventOccurrence(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+        checkPermissionsThenExecute(permissionsGrantedAction: {
+            guard let arguments = call.arguments as? [String: Any],
+                  let calendarId = arguments[calendarIdArgument] as? String,
+                  let eventId = arguments[eventIdArgument] as? String, !eventId.isEmpty,
+                  let occurrenceStartNumber = arguments[occurrenceStartArgument] as? NSNumber,
+                  let newStartNumber = arguments[newStartArgument] as? NSNumber,
+                  let newEndNumber = arguments[newEndArgument] as? NSNumber,
+                  newEndNumber.int64Value >= newStartNumber.int64Value
+            else {
+                result(FlutterError(code: self.invalidArgumentErrorCode, message: self.moveOccurrenceInvalidArgumentsMessage, details: nil))
+                return
+            }
+
+            guard let ekCalendar = self.eventStore.calendar(withIdentifier: calendarId) else {
+                self.finishWithCalendarNotFoundError(result: result, calendarId: calendarId)
+                return
+            }
+
+            guard ekCalendar.allowsContentModifications else {
+                self.finishWithCalendarReadOnlyError(result: result, calendarId: calendarId)
+                return
+            }
+
+            let matches = self.occurrencesMatching(
+                calendar: ekCalendar, eventId: eventId, occurrenceStartMillis: occurrenceStartNumber)
+
+            guard let ekEvent = matches.first else {
+                self.finishWithEventNotFoundError(result: result, eventId: eventId)
+                return
+            }
+
+            guard matches.count == 1 else {
+                let message = String(format: self.moveAmbiguousEventErrorMessageFormat, eventId)
+                result(FlutterError(code: self.ambiguousEventErrorCode, message: message, details: nil))
+                return
+            }
+
+            // A moved occurrence gets a new identity, and a detached one is
+            // tied to its series; neither is a single event to move.
+            if ekEvent.hasRecurrenceRules || !(ekEvent.recurrenceRules ?? []).isEmpty || ekEvent.isDetached {
+                let message = String(format: self.moveEventRepeatsErrorMessageFormat, eventId)
+                result(FlutterError(code: self.eventRepeatsErrorCode, message: message, details: nil))
+                return
+            }
+
+            // Moving one of these can send an update to the attendees.
+            if ekEvent.organizer != nil || ekEvent.hasAttendees || !(ekEvent.attendees ?? []).isEmpty {
+                let message = String(format: self.moveEventHasParticipantsErrorMessageFormat, eventId)
+                result(FlutterError(code: self.eventHasParticipantsErrorCode, message: message, details: nil))
+                return
+            }
+
+            // Only the dates: the all-day flag, time zone, title, notes,
+            // location, URL, alarms, availability and the rest stay as they are.
+            ekEvent.startDate = Date(timeIntervalSince1970: newStartNumber.doubleValue / 1000.0)
+            ekEvent.endDate = Date(timeIntervalSince1970: newEndNumber.doubleValue / 1000.0)
+
+            do {
+                try self.eventStore.save(ekEvent, span: .thisEvent, commit: true)
                 result(true)
             } catch {
                 self.eventStore.reset()

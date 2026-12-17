@@ -249,6 +249,70 @@ class DeviceCalendarPlugin {
     );
   }
 
+  /// Moves exactly one event to a new start and end, or changes nothing. Works for single events only.\
+  /// Meant for calendars the app does not own, where [createOrUpdateEvent] is unsafe: it rewrites the
+  /// title, notes, alarms, attendees and recurrence from the [Event] it is given, and on iOS and macOS
+  /// changes every future occurrence of a series.
+  ///
+  /// The `calendarId` parameter is the id of the calendar the event must be in. No other calendar is searched\
+  /// The `eventId` parameter is the id of the event, as returned by [retrieveEvents]\
+  /// The `occurrenceStartMillis` parameter is the event's current start in milliseconds since the epoch,
+  /// as returned by [retrieveEvents] (`event.start.millisecondsSinceEpoch`)\
+  /// The `newStartMillis` and `newEndMillis` parameters are the new start and end in milliseconds since the
+  /// epoch. For an all-day event, pass local midnight of the first day and of the day after the last
+  ///
+  /// All three of calendar, ID and current start must match. Only the start and end change: the title,
+  /// notes, location, alarms, time zone, all-day flag and everything else are left as they are.
+  ///
+  /// Returns a [Result] with true once the event has been moved. Otherwise nothing was changed and the
+  /// [Result] has an error whose message contains the platform's code:\
+  /// `404` the calendar, or a matching event, was not found\
+  /// `405` the calendar is read-only\
+  /// `403` the event has attendees or an organizer (on Android, one other than the calendar's own account),
+  /// so moving it could send mail to people\
+  /// `409` more than one event matches\
+  /// `422` the event repeats, or is a changed occurrence of a repeating event\
+  /// `501` (Android) the event is an all-day event\
+  /// `400`, `401` and `500` are invalid arguments, missing permission and any other failure
+  Future<Result<bool>> moveEventOccurrence(
+    String? calendarId,
+    String? eventId,
+    int occurrenceStartMillis, {
+    required int newStartMillis,
+    required int newEndMillis,
+  }) async {
+    return _invokeChannelMethod(
+      ChannelConstants.methodNameMoveEventOccurrence,
+      assertParameters: (result) {
+        _validateCalendarIdParameter(
+          result,
+          calendarId,
+        );
+
+        _assertParameter(
+          result,
+          eventId?.isNotEmpty ?? false,
+          ErrorCodes.invalidArguments,
+          ErrorMessages.deleteEventInvalidArgumentsMessage,
+        );
+
+        _assertParameter(
+          result,
+          newEndMillis >= newStartMillis,
+          ErrorCodes.invalidArguments,
+          ErrorMessages.moveEventOccurrenceEndBeforeStartMessage,
+        );
+      },
+      arguments: () => <String, Object?>{
+        ChannelConstants.parameterNameCalendarId: calendarId,
+        ChannelConstants.parameterNameEventId: eventId,
+        ChannelConstants.parameterNameOccurrenceStart: occurrenceStartMillis,
+        ChannelConstants.parameterNameNewStart: newStartMillis,
+        ChannelConstants.parameterNameNewEnd: newEndMillis,
+      },
+    );
+  }
+
   /// Creates or updates an event
   ///
   /// The `event` paramter specifies how event data should be saved into the calendar

@@ -11,7 +11,9 @@ class CalendarMethodsParametersCacheModel(
     var calendarEventsIds: List<String> = listOf(),
     var eventId: String = "",
     var event: Event? = null,
-    var occurrenceStart: Long? = null
+    var occurrenceStart: Long? = null,
+    var newStart: Long? = null,
+    var newEnd: Long? = null
 ) {
     var ownCacheKey: Int? = null
 }

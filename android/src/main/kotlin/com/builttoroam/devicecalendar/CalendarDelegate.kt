@@ -50,6 +50,7 @@ private const val DELETE_EVENT_REQUEST_CODE = CREATE_OR_UPDATE_EVENT_REQUEST_COD
 private const val REQUEST_PERMISSIONS_REQUEST_CODE = DELETE_EVENT_REQUEST_CODE + 1
 private const val DELETE_CALENDAR_REQUEST_CODE = REQUEST_PERMISSIONS_REQUEST_CODE + 1
 private const val DELETE_EVENT_OCCURRENCE_REQUEST_CODE = DELETE_CALENDAR_REQUEST_CODE + 1
+private const val MOVE_EVENT_OCCURRENCE_REQUEST_CODE = DELETE_EVENT_OCCURRENCE_REQUEST_CODE + 1
 
 class CalendarDelegate(binding: ActivityPluginBinding?, context: Context) :
     PluginRegistry.RequestPermissionsResultListener {
@@ -132,6 +133,16 @@ class CalendarDelegate(binding: ActivityPluginBinding?, context: Context) :
                         cachedValues.calendarId,
                         cachedValues.eventId,
                         cachedValues.occurrenceStart,
+                        cachedValues.pendingChannelResult
+                    )
+                }
+                MOVE_EVENT_OCCURRENCE_REQUEST_CODE -> {
+                    moveEventOccurrence(
+                        cachedValues.calendarId,
+                        cachedValues.eventId,
+                        cachedValues.occurrenceStart,
+                        cachedValues.newStart,
+                        cachedValues.newEnd,
                         cachedValues.pendingChannelResult
                     )
                 }
@@ -954,7 +965,8 @@ class CalendarDelegate(binding: ActivityPluginBinding?, context: Context) :
         val isCancelled: Boolean,
         val isDeleted: Boolean,
         val organizer: String?,
-        val isOrganizer: Boolean?
+        val isOrganizer: Boolean?,
+        val isAllDay: Boolean
     )
 
     /** Returns null once the occurrence is gone; otherwise why nothing was deleted. */
@@ -1041,6 +1053,135 @@ class CalendarDelegate(binding: ActivityPluginBinding?, context: Context) :
         return if (changed > 0) null else notFound
     }
 
+    /**
+     * Moves one single event to a new start and end, or changes nothing.
+     *
+     * For calendars the app does not own. [createOrUpdateEvent] rewrites the whole event; here the
+     * calendar, the event ID and the current start must all match, only DTSTART and DTEND are written,
+     * and repeating events (and changed occurrences of them) are refused.
+     */
+    fun moveEventOccurrence(
+        calendarId: String?,
+        eventId: String?,
+        occurrenceStart: Long?,
+        newStart: Long?,
+        newEnd: Long?,
+        pendingChannelResult: MethodChannel.Result
+    ) {
+        val calendarIdNumber = calendarId?.toLongOrNull()
+        val eventIdNumber = eventId?.toLongOrNull()
+        if (calendarIdNumber == null || eventIdNumber == null || occurrenceStart == null ||
+            newStart == null || newEnd == null || newEnd < newStart
+        ) {
+            finishWithError(
+                EC.INVALID_ARGUMENT,
+                EM.MOVE_OCCURRENCE_ARGUMENTS_NOT_VALID_MESSAGE,
+                pendingChannelResult
+            )
+            return
+        }
+
+        if (!arePermissionsGranted()) {
+            val parameters = CalendarMethodsParametersCacheModel(
+                pendingChannelResult,
+                MOVE_EVENT_OCCURRENCE_REQUEST_CODE,
+                calendarId
+            )
+            parameters.eventId = eventId
+            parameters.occurrenceStart = occurrenceStart
+            parameters.newStart = newStart
+            parameters.newEnd = newEnd
+            requestPermissions(parameters)
+            return
+        }
+
+        val failure = try {
+            val calendar = retrieveCalendar(calendarId, pendingChannelResult, true)
+            when {
+                calendar == null -> OccurrenceDeletionFailure(
+                    EC.NOT_FOUND,
+                    "The calendar with the ID $calendarId could not be found"
+                )
+                calendar.isReadOnly -> OccurrenceDeletionFailure(
+                    EC.NOT_ALLOWED,
+                    "Calendar with ID $calendarId is read-only"
+                )
+                else -> moveEvent(
+                    _context!!.contentResolver,
+                    calendarIdNumber,
+                    calendar.ownerAccount,
+                    eventIdNumber,
+                    occurrenceStart,
+                    newStart,
+                    newEnd
+                )
+            }
+        } catch (e: Exception) {
+            OccurrenceDeletionFailure(EC.GENERIC_ERROR, e.message)
+        }
+
+        if (failure == null) {
+            finishWithSuccess(true, pendingChannelResult)
+        } else {
+            finishWithError(failure.code, failure.message, pendingChannelResult)
+        }
+    }
+
+    /** Returns null once the event has moved; otherwise why nothing was changed. */
+    private fun moveEvent(
+        contentResolver: ContentResolver,
+        calendarId: Long,
+        ownerAccount: String?,
+        eventId: Long,
+        occurrenceStart: Long,
+        newStart: Long,
+        newEnd: Long
+    ): OccurrenceDeletionFailure? {
+        val notFound = OccurrenceDeletionFailure(
+            EC.NOT_FOUND,
+            "The event with the ID $eventId could not be found"
+        )
+
+        val row = queryOccurrenceDeletionRow(contentResolver, eventId) ?: return notFound
+        if (row.calendarId != calendarId || row.isDeleted || row.isCancelled) return notFound
+
+        if (row.isRecurring || row.isException) {
+            return OccurrenceDeletionFailure(
+                EC.EVENT_REPEATS,
+                "The event with the ID $eventId repeats or belongs to a repeating series, so it was not moved"
+            )
+        }
+
+        if (row.dtStart != occurrenceStart) return notFound
+
+        // Moving one of these can send an update to the guests.
+        if (hasForeignOrganizer(row, ownerAccount) || hasAttendees(contentResolver, eventId)) {
+            return OccurrenceDeletionFailure(
+                EC.EVENT_HAS_PARTICIPANTS,
+                "The event with the ID $eventId has an organizer or attendees, so it was not moved"
+            )
+        }
+
+        // The provider stores an all-day event at UTC midnight, while callers pass local midnight.
+        if (row.isAllDay) {
+            return OccurrenceDeletionFailure(
+                EC.NOT_SUPPORTED,
+                "The event with the ID $eventId is an all-day event, which cannot be moved on Android"
+            )
+        }
+
+        val values = ContentValues()
+        values.put(Events.DTSTART, newStart)
+        values.put(Events.DTEND, newEnd)
+        val changed = contentResolver.update(
+            ContentUris.withAppendedId(Events.CONTENT_URI, eventId),
+            values,
+            null,
+            null
+        )
+        return if (changed > 0) null else notFound
+    }
+
     private fun queryOccurrenceDeletionRow(
         contentResolver: ContentResolver,
         eventId: Long
@@ -1076,7 +1217,8 @@ class CalendarDelegate(binding: ActivityPluginBinding?, context: Context) :
                 isCancelled = status == Events.STATUS_CANCELED.toLong(),
                 isDeleted = it.getInt(Cst.OCCURRENCE_DELETION_DELETED_INDEX) != 0,
                 organizer = it.getString(Cst.OCCURRENCE_DELETION_ORGANIZER_INDEX),
-                isOrganizer = longOrNull(Cst.OCCURRENCE_DELETION_IS_ORGANIZER_INDEX)?.let { v -> v != 0L }
+                isOrganizer = longOrNull(Cst.OCCURRENCE_DELETION_IS_ORGANIZER_INDEX)?.let { v -> v != 0L },
+                isAllDay = it.getInt(Cst.OCCURRENCE_DELETION_ALL_DAY_INDEX) != 0
             )
         }
     }

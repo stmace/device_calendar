@@ -9,6 +9,8 @@ class ErrorCodes {
         const val NOT_ALLOWED: String = "405"
         const val NOT_AUTHORIZED: String = "401"
         const val UNSYNCED_SERIES: String = "501"
+        const val NOT_SUPPORTED: String = "501"
+        const val EVENT_REPEATS: String = "422"
         const val GENERIC_ERROR: String = "500"
     }
 }
